@@ -2,6 +2,14 @@
 #include <stdio.h>
 #include <string.h>
 
+// ================= FPGA SYCL HEADERS =================
+#include <sycl/sycl.hpp>
+#include <sycl/ext/intel/fpga_extensions.hpp>
+
+// Forward-declare kernel ID (FPGA best practice)
+class AESCTRKernelEncrypt;
+class AESCTRKernelDecrypt;
+
 #define N           1024
 #define AES_BLOCK   16
 #define AES_ROUNDS  10
@@ -231,31 +239,120 @@ void aes_ctr_parallel(
     }
 }
 
-// ------------------------------------------------------------
-// Test harness
-// ------------------------------------------------------------
+// // ------------------------------------------------------------
+// // Test harness
+// // ------------------------------------------------------------
+// int main() {
+//     uint8_t plaintext[N];
+//     uint8_t ciphertext[N];
+//     uint8_t decrypted[N];
+//
+//     uint8_t key[16] =
+//     {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+//
+//     uint8_t counter[16]  = {0};
+//     uint8_t counter2[16] = {0};
+//
+//     // Initialize plaintext
+//     for (int i = 0; i < N; i++)
+//         plaintext[i] = (uint8_t)(i & 0xFF);
+//
+//     // Encrypt with PAR engines
+//     aes_ctr_parallel(plaintext, ciphertext, N, key, counter);
+//
+//     // Decrypt (CTR is symmetric)
+//     aes_ctr_parallel(ciphertext, decrypted, N, key, counter2);
+//
+//     // Check
+//     int pass = 1;
+//     for (int i = 0; i < N; i++) {
+//         if (plaintext[i] != decrypted[i]) {
+//             pass = 0;
+//             break;
+//         }
+//     }
+//
+//     if (pass) printf("PASSED\n");
+//     else      printf("FAILED\n");
+//
+//     return pass ? 0 : 1;
+// }
+
+
+
+
+// ------------- your AES code (unchanged) --------------
+/*  >>> All your AES functions: sbox, xtime, subbytes,
+ *   shiftrows, mixcolumns, addroundkey, aes_encrypt,
+ *   add_to_counter_be, aes_ctr_pipeline, aes_ctr_parallel <<< */
+
+// (For brevity, the AES code is not repeated here. Use exactly
+// the same unmodified AES code you provided.)
+// -------------------------------------------------------
+
+
+// ===========================================================
+// main() modified to execute aes_ctr_parallel inside FPGA
+// single_task kernel
+// ===========================================================
 int main() {
-    uint8_t plaintext[N];
-    uint8_t ciphertext[N];
-    uint8_t decrypted[N];
 
-    uint8_t key[16] =
-    {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+    // -------------------------------------------------------
+    // choose FPGA device: emulator by default
+    // -------------------------------------------------------
+    #if FPGA_SIMULATOR
+    auto selector = sycl::ext::intel::fpga_simulator_selector_v;
+    #elif FPGA_HARDWARE
+    auto selector = sycl::ext::intel::fpga_selector_v;
+    #else
+    auto selector = sycl::ext::intel::fpga_emulator_selector_v;
+    #endif
 
-    uint8_t counter[16]  = {0};
-    uint8_t counter2[16] = {0};
+    sycl::queue q(selector);
 
-    // Initialize plaintext
+    printf("Running on: %s\n",
+           q.get_device()
+           .get_info<sycl::info::device::name>()
+           .c_str());
+
+    // -------------------------------------------------------
+    // Allocate USM shared memory for FPGA access
+    // -------------------------------------------------------
+    uint8_t *plaintext  = sycl::malloc_shared<uint8_t>(N, q);
+    uint8_t *ciphertext = sycl::malloc_shared<uint8_t>(N, q);
+    uint8_t *decrypted  = sycl::malloc_shared<uint8_t>(N, q);
+
+    uint8_t *key     = sycl::malloc_shared<uint8_t>(16, q);
+    uint8_t *counter = sycl::malloc_shared<uint8_t>(16, q);
+    uint8_t *counter2 = sycl::malloc_shared<uint8_t>(16, q);
+
+    // initialize
     for (int i = 0; i < N; i++)
         plaintext[i] = (uint8_t)(i & 0xFF);
 
-    // Encrypt with PAR engines
-    aes_ctr_parallel(plaintext, ciphertext, N, key, counter);
+    for (int i = 0; i < 16; i++) {
+        key[i] = i;
+        counter[i] = 0;
+        counter2[i] = 0;
+    }
 
-    // Decrypt (CTR is symmetric)
-    aes_ctr_parallel(ciphertext, decrypted, N, key, counter2);
+    // -------------------------------------------------------
+    // FPGA KERNEL #1 : Encrypt using aes_ctr_parallel
+    // -------------------------------------------------------
+    q.single_task<AESCTRKernelEncrypt>([=]() {
+        aes_ctr_parallel(plaintext, ciphertext, N, key, counter);
+    }).wait();
 
-    // Check
+    // -------------------------------------------------------
+    // FPGA KERNEL #2 : Decrypt (CTR mode is symmetric)
+    // -------------------------------------------------------
+    q.single_task<AESCTRKernelDecrypt>([=]() {
+        aes_ctr_parallel(ciphertext, decrypted, N, key, counter2);
+    }).wait();
+
+    // -------------------------------------------------------
+    // verify correctness
+    // -------------------------------------------------------
     int pass = 1;
     for (int i = 0; i < N; i++) {
         if (plaintext[i] != decrypted[i]) {
@@ -264,8 +361,14 @@ int main() {
         }
     }
 
-    if (pass) printf("PASSED\n");
-    else      printf("FAILED\n");
+    printf(pass ? "PASSED\n" : "FAILED\n");
+
+    sycl::free(plaintext, q);
+    sycl::free(ciphertext, q);
+    sycl::free(decrypted, q);
+    sycl::free(key, q);
+    sycl::free(counter, q);
+    sycl::free(counter2, q);
 
     return pass ? 0 : 1;
 }
