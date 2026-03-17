@@ -239,62 +239,10 @@ void aes_ctr_parallel(
     }
 }
 
-// // ------------------------------------------------------------
-// // Test harness
-// // ------------------------------------------------------------
-// int main() {
-//     uint8_t plaintext[N];
-//     uint8_t ciphertext[N];
-//     uint8_t decrypted[N];
-//
-//     uint8_t key[16] =
-//     {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
-//
-//     uint8_t counter[16]  = {0};
-//     uint8_t counter2[16] = {0};
-//
-//     // Initialize plaintext
-//     for (int i = 0; i < N; i++)
-//         plaintext[i] = (uint8_t)(i & 0xFF);
-//
-//     // Encrypt with PAR engines
-//     aes_ctr_parallel(plaintext, ciphertext, N, key, counter);
-//
-//     // Decrypt (CTR is symmetric)
-//     aes_ctr_parallel(ciphertext, decrypted, N, key, counter2);
-//
-//     // Check
-//     int pass = 1;
-//     for (int i = 0; i < N; i++) {
-//         if (plaintext[i] != decrypted[i]) {
-//             pass = 0;
-//             break;
-//         }
-//     }
-//
-//     if (pass) printf("PASSED\n");
-//     else      printf("FAILED\n");
-//
-//     return pass ? 0 : 1;
-// }
+// ------------------------------------------------------------
+// Test harness
+// ------------------------------------------------------------
 
-
-
-
-// ------------- your AES code (unchanged) --------------
-/*  >>> All your AES functions: sbox, xtime, subbytes,
- *   shiftrows, mixcolumns, addroundkey, aes_encrypt,
- *   add_to_counter_be, aes_ctr_pipeline, aes_ctr_parallel <<< */
-
-// (For brevity, the AES code is not repeated here. Use exactly
-// the same unmodified AES code you provided.)
-// -------------------------------------------------------
-
-
-// ===========================================================
-// main() modified to execute aes_ctr_parallel inside FPGA
-// single_task kernel
-// ===========================================================
 int main() {
 
     // -------------------------------------------------------
