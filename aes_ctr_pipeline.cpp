@@ -16,13 +16,15 @@ class AESCTRKernelDecrypt;
 #define AES_BLOCK   16
 #define AES_ROUNDS  10
 
-// Parallelization parameters
-#define PAR   2
+// Parallelization engines parameters
+#define PAR   1
 #define BLOCK 16
 
 // ------------------------------------------------------------
 // AES SBOX (256 entries)
 // ------------------------------------------------------------
+[[intel::numbanks(16)]]
+[[intel::bankwidth(1)]]
 static const uint8_t sbox[256] = {
     0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
     0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
@@ -48,59 +50,6 @@ static const uint8_t sbox[256] = {
 static inline uint8_t xtime(uint8_t x) {
     return (uint8_t)((x << 1) ^ ((x >> 7) * 0x1b));
 }
-
-// // ------------------------------------------------------------
-// // SubBytes
-// // ------------------------------------------------------------
-// static inline void subbytes(uint8_t s[16]) {
-//     #pragma unroll
-//     for (int i = 0; i < 16; i++)
-//         s[i] = sbox[s[i]];
-// }
-
-// // ------------------------------------------------------------
-// // ShiftRows
-// // ------------------------------------------------------------
-// static inline void shiftrows(uint8_t s[16]) {
-//     uint8_t tmp[16];
-//     tmp[0]=s[0];  tmp[1]=s[5];  tmp[2]=s[10]; tmp[3]=s[15];
-//     tmp[4]=s[4];  tmp[5]=s[9];  tmp[6]=s[14]; tmp[7]=s[3];
-//     tmp[8]=s[8];  tmp[9]=s[13]; tmp[10]=s[2]; tmp[11]=s[7];
-//     tmp[12]=s[12];tmp[13]=s[1]; tmp[14]=s[6];  tmp[15]=s[11];
-
-//     #pragma unroll
-//     for (int i = 0; i < 16; i++)
-//         s[i] = tmp[i];
-// }
-
-// // ------------------------------------------------------------
-// // MixColumns
-// // ------------------------------------------------------------
-// static inline void mixcolumns(uint8_t s[16]) {
-//     #pragma unroll
-//     for (int c = 0; c < 4; c++) {
-//         uint8_t a  = s[c*4+0];
-//         uint8_t b  = s[c*4+1];
-//         uint8_t c1 = s[c*4+2];
-//         uint8_t d  = s[c*4+3];
-
-//         uint8_t e = (uint8_t)(a ^ b ^ c1 ^ d);
-
-//         s[c*4+0] ^= (uint8_t)(e ^ xtime((uint8_t)(a ^ b)));
-//         s[c*4+1] ^= (uint8_t)(e ^ xtime((uint8_t)(b ^ c1)));
-//         s[c*4+2] ^= (uint8_t)(e ^ xtime((uint8_t)(c1 ^ d)));
-//         s[c*4+3] ^= (uint8_t)(e ^ xtime((uint8_t)(d ^ a)));
-//     }
-// }
-
-// // ------------------------------------------------------------
-// // AddRoundKey
-// // ------------------------------------------------------------
-// static inline void addroundkey(uint8_t s[16], const uint8_t key[16]) {
-//     #pragma unroll
-//     for (int i = 0; i < 16; i++)
-//         s[i] ^= key[i];
-// }
 
 // ---- SubBytes ----
 static inline void subbytes_pl(const uint8_t in[16], uint8_t out[16]) {
@@ -154,64 +103,6 @@ static inline void aes_round_pl(const uint8_t in[16], uint8_t out[16],
     addroundkey_pl(s2, key, out);
   }
 }
-
-// ------------------------------------------------------------
-// AES encryption (10 rounds, no key schedule—demo only)
-// ------------------------------------------------------------
-// static void aes_encrypt(uint8_t block[16], const uint8_t key[16]) {
-//     addroundkey(block, key);
-
-//     // Pipelining across rounds is dependency-limited; keep byte-level unrolling
-//     for (int r = 0; r < AES_ROUNDS; r++) {
-//         subbytes(block);
-//         shiftrows(block);
-//         if (r != AES_ROUNDS - 1)
-//             mixcolumns(block);
-//         addroundkey(block, key);
-//     }
-// }
-
-// static void aes_encrypt(uint8_t block[16], const uint8_t key[16]) {
-
-//     // Pipeline registers: one per round
-//     uint8_t stage[AES_ROUNDS+1][16];
-
-// #pragma unroll
-//     for (int i = 0; i < 16; i++)
-//         stage[0][i] = block[i];
-
-//     // Initial AddRoundKey
-//     stage_addroundkey(stage[0], key);
-
-//     // Pipeline rounds
-//     for (int r = 0; r < AES_ROUNDS; r++) {
-
-// #pragma ii 1
-
-//         // Copy forward
-// #pragma unroll
-//         for (int i = 0; i < 16; i++)
-//             stage[r+1][i] = stage[r][i];
-
-//         // Stage 1
-//         stage_subbytes(stage[r+1]);
-
-//         // Stage 2
-//         stage_shiftrows(stage[r+1]);
-
-//         // Stage 3 (skip final round)
-//         if (r != AES_ROUNDS - 1)
-//             stage_mixcolumns(stage[r+1]);
-
-//         // Stage 4
-//         stage_addroundkey(stage[r+1], key);
-//     }
-
-//     // Output final stage
-// #pragma unroll
-//     for (int i = 0; i < 16; i++)
-//         block[i] = stage[AES_ROUNDS][i];
-// }
 
 // Accepts one input block per iteration; produces one output block per iteration after fill.
 // II=1 expected if memory allows one 16B load/store per cycle.
@@ -271,20 +162,6 @@ struct AesStreamCore {
   }
 };
 
-// ------------------------------------------------------------
-// Add an unsigned value to a 128-bit counter (big-endian) with carry
-// ctr[15] is the least-significant byte
-// ------------------------------------------------------------
-// static inline void add_to_counter_be(uint8_t ctr[16], unsigned inc) {
-//     unsigned carry = inc;
-//     for (int i = 15; i >= 0; i--) {
-//         unsigned sum = (unsigned)ctr[i] + (carry & 0xFFu);
-//         ctr[i] = (uint8_t)sum;
-//         carry  = sum >> 8;
-//         if (!carry) break;
-//     }
-// }
-
 // Adds 'inc' to big-endian 128-bit counter in place
 static inline void add_to_counter_be(uint8_t ctr[16], unsigned inc) {
   unsigned carry = inc;
@@ -298,6 +175,7 @@ static inline void add_to_counter_be(uint8_t ctr[16], unsigned inc) {
 
 // One CTR lane: processes 'lane_blocks' blocks spaced by 'stride' bytes.
 // Expects memory to sustain one 16B load + one 16B store per cycle.
+__attribute__((always_inline))
 static void aes_ctr_lane_stream(const uint8_t *in_base,
                                 uint8_t       *out_base,
                                 int lane_blocks,
@@ -363,115 +241,6 @@ static void aes_ctr_lane_stream(const uint8_t *in_base,
     }
   }
 }
-
-// ------------------------------------------------------------
-// CTR pipeline (scalar) – retained for tail processing and reference
-// ------------------------------------------------------------
-// static void aes_ctr_pipeline(
-//     uint8_t *in,
-//     uint8_t *out,
-//     int size,
-//     const uint8_t key[16],
-//     uint8_t counter[16])
-// {
-//     uint8_t keystream[16];
-
-//     #pragma ii 1
-//     for (int i = 0; i < size; i += 16) {
-//         // stream = counter
-//         #pragma unroll
-//         for (int j = 0; j < 16; j++) keystream[j] = counter[j];
-
-//         aes_encrypt(keystream, key);
-
-//         #pragma unroll
-//         for (int j = 0; j < 16; j++)
-//             out[i + j] = (uint8_t)(in[i + j] ^ keystream[j]);
-
-//         // counter += 1
-//         add_to_counter_be(counter, 1u);
-//     }
-// }
-
-// ------------------------------------------------------------
-// CTR pipeline with PAR engines in parallel
-// Each iteration processes PAR * BLOCK bytes
-// ------------------------------------------------------------
-// void aes_ctr_parallel(
-//     uint8_t *in,
-//     uint8_t *out,
-//     int size,
-//     const uint8_t key[16],
-//     uint8_t counter[16])
-// {
-//     uint8_t stream[PAR][16];
-//     uint8_t ctr_local[PAR][16];
-
-//     // Initialize local copies of the base counter
-//     #pragma unroll
-//     for (int p = 0; p < PAR; p++) {
-//         #pragma unroll
-//         for (int j = 0; j < 16; j++)
-//             ctr_local[p][j] = counter[j];
-//         // Offset lane p by +p (big-endian)
-//         add_to_counter_be(ctr_local[p], (unsigned)p);
-//     }
-
-//     int i = 0;
-
-//     // Process full stripes of PAR blocks
-//     #pragma ii 1
-//     for (; i + PAR*BLOCK <= size; i += PAR*BLOCK) {
-
-//         // Prepare stream blocks from per-lane counters
-//         #pragma unroll
-//         for (int p = 0; p < PAR; p++) {
-//             #pragma unroll
-//             for (int j = 0; j < 16; j++)
-//                 stream[p][j] = ctr_local[p][j];
-//         }
-
-//         // Run PAR AES engines in parallel
-//         #pragma unroll
-//         for (int p = 0; p < PAR; p++)
-//             aes_encrypt(stream[p], key);
-
-//         // XOR keystream with plaintext for PAR blocks
-//         #pragma unroll
-//         for (int p = 0; p < PAR; p++) {
-//             #pragma unroll
-//             for (int j = 0; j < 16; j++) {
-//                 out[i + p*16 + j] = (uint8_t)(in[i + p*16 + j] ^ stream[p][j]);
-//             }
-//         }
-
-//         // Advance per-lane counters by PAR (so the next stripe is spaced correctly)
-//         #pragma unroll
-//         for (int p = 0; p < PAR; p++)
-//             add_to_counter_be(ctr_local[p], (unsigned)PAR);
-
-//         // Advance the global counter by PAR as well
-//         add_to_counter_be(counter, (unsigned)PAR);
-//     }
-
-//     // Tail handling (if size is not a multiple of PAR*BLOCK)
-//     for (; i < size; i += 16) {
-//         uint8_t ks[16];
-
-//         // ks = counter
-//         #pragma unroll
-//         for (int j = 0; j < 16; j++) ks[j] = counter[j];
-
-//         aes_encrypt(ks, key);
-
-//         // XOR this final block
-//         #pragma unroll
-//         for (int j = 0; j < 16 && (i + j) < size; j++)
-//             out[i + j] = (uint8_t)(in[i + j] ^ ks[j]);
-
-//         add_to_counter_be(counter, 1u);
-//     }
-// }
 
 // Parallel CTR using PAR streaming lanes (each lane: II=1).
 void aes_ctr_parallel_streamed(uint8_t *in,
@@ -598,14 +367,14 @@ int main() {
     // -------------------------------------------------------
     // FPGA KERNEL #1 : Encrypt using aes_ctr_parallel
     // -------------------------------------------------------
-    q.single_task<AESCTRKernelEncrypt>([=]() {
+    q.single_task<AESCTRKernelEncrypt>([=]() [[intel::kernel_args_restrict]]{
         aes_ctr_parallel_streamed(plaintext, ciphertext, N, key, counter);
     }).wait();
 
     // -------------------------------------------------------
     // FPGA KERNEL #2 : Decrypt (CTR mode is symmetric)
     // -------------------------------------------------------
-    q.single_task<AESCTRKernelDecrypt>([=]() {
+    q.single_task<AESCTRKernelDecrypt>([=]() [[intel::kernel_args_restrict]]{
         aes_ctr_parallel_streamed(ciphertext, decrypted, N, key, counter2);
     }).wait();
 
