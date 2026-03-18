@@ -1,0 +1,13 @@
+A. PIPELINING
+
+    The algorithm is divided into four stages:
+    1. SubBytes
+    2. ShiftRows
+    3. MixColumns
+    4. AddRoundKey
+
+    Blocks proceed in series. At each clock cycle, the output of one stage is fed into the input of the next stage with ii 1.
+
+B. MULTIPLE ENGINES IN PARALLEL
+
+    Tried to make use of more area by running identical pipelines in parallel but can't get it to work
